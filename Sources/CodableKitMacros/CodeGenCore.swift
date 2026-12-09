@@ -162,6 +162,82 @@ extension CodeGenCore {
       changes: [.replace(oldNode: Syntax(node), newNode: Syntax(updatedAttribute))]
     )
   }
+
+  fileprivate static func privateAccessModifier(
+    in modifiers: DeclModifierListSyntax
+  ) -> DeclModifierSyntax? {
+    modifiers.first {
+      $0.name.text == TokenSyntax.keyword(.private).text && $0.detail == nil
+    }
+  }
+
+  fileprivate static func replacePrivateWithFileprivateFixIt(
+    for privateModifier: DeclModifierSyntax
+  ) -> FixIt {
+    makeFixIt(
+      message: "Replace 'private' with 'fileprivate'",
+      changes: [
+        .replace(
+          oldNode: Syntax(privateModifier),
+          newNode: Syntax(privateModifier.witnessSafe)
+        )
+      ]
+    )
+  }
+
+  /// Extension macros always expand at file scope (`extension Outer.Inner`).
+  /// A nested `private` type (or a type nested inside another nested `private` type)
+  /// cannot be referenced at file scope, which would otherwise surface as an opaque
+  /// compiler error inside the macro expansion. Diagnose it up front with a Fix-It.
+  fileprivate func validateNestedPrivateVisibility(
+    of node: AttributeSyntax,
+    for declaration: some DeclGroupSyntax,
+    in context: some MacroExpansionContext,
+    emitAdvisories: Bool
+  ) throws {
+    let enclosingDeclGroups = context.lexicalContext.compactMap {
+      $0.asProtocol(DeclGroupSyntax.self)
+    }
+    guard !enclosingDeclGroups.isEmpty else { return }
+
+    let macroName = node.attributeName.trimmedDescription
+
+    if let privateModifier = Self.privateAccessModifier(in: declaration.modifiers) {
+      if emitAdvisories {
+        context.diagnose(
+          makeDiagnostic(
+            node: privateModifier,
+            message:
+              "@\(macroName) cannot be applied to a nested 'private' type because the generated extension at file scope cannot access it; use 'fileprivate' or higher visibility",
+            severity: .error,
+            fixIts: [Self.replacePrivateWithFileprivateFixIt(for: privateModifier)]
+          )
+        )
+      }
+      throw DiagnosticAlreadyEmitted()
+    }
+
+    // Check enclosing nested types (excluding the outermost decl group, since a top-level
+    // `private` type is effectively `fileprivate`, and excluding `extension` declarations,
+    // where `private extension` defaults members to `fileprivate`).
+    for enclosing in enclosingDeclGroups.dropLast() {
+      guard !enclosing.is(ExtensionDeclSyntax.self) else { continue }
+      guard Self.privateAccessModifier(in: enclosing.modifiers) != nil else { continue }
+
+      if emitAdvisories {
+        let enclosingName = (enclosing as? any NamedDeclSyntax)?.name.trimmedDescription ?? "enclosing type"
+        context.diagnose(
+          makeDiagnostic(
+            node: node,
+            message:
+              "@\(macroName) cannot be applied to a type nested inside 'private' type '\(enclosingName)' because the generated extension at file scope cannot access it; use 'fileprivate' or higher visibility on '\(enclosingName)'",
+            severity: .error
+          )
+        )
+      }
+      throw DiagnosticAlreadyEmitted()
+    }
+  }
 }
 
 // MARK: - Hooks Presence Model
@@ -400,6 +476,7 @@ extension CodeGenCore {
     }
 
     try validateDeclaration(for: declaration, in: context)
+    try validateNestedPrivateVisibility(of: node, for: declaration, in: context, emitAdvisories: emitAdvisories)
 
     if emitAdvisories,
       case .classType(let hasSuperclass) = structureTypes[id],

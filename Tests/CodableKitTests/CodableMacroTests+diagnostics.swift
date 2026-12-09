@@ -517,4 +517,296 @@ import Testing
         """
     )
   }
+
+  @Test func nestedPrivateStructWithCodableEmitsDiagnosticAndFixIt() throws {
+    assertMacro(
+      """
+      struct SceneLibrary {
+        @Codable
+        private struct Record {
+          let id: String
+        }
+      }
+      """,
+      expandedSource: """
+        struct SceneLibrary {
+          private struct Record {
+            let id: String
+          }
+        }
+        """,
+      diagnostics: [
+        .init(
+          message:
+            "@Codable cannot be applied to a nested 'private' type because the generated extension at file scope cannot access it; use 'fileprivate' or higher visibility",
+          line: 3,
+          column: 3,
+          severity: .error,
+          fixIts: [.init(message: "Replace 'private' with 'fileprivate'")]
+        )
+      ],
+      applyFixIts: ["Replace 'private' with 'fileprivate'"],
+      fixedSource: """
+        struct SceneLibrary {
+          @Codable
+          fileprivate struct Record {
+            let id: String
+          }
+        }
+        """
+    )
+  }
+
+  @Test func nestedPrivateStructWithDecodableInClassEmitsDiagnosticAndFixIt() throws {
+    assertMacro(
+      """
+      final class AppUpdater {
+        @Decodable
+        private struct ReleaseManifest {
+          let version: String
+        }
+      }
+      """,
+      expandedSource: """
+        final class AppUpdater {
+          private struct ReleaseManifest {
+            let version: String
+          }
+        }
+        """,
+      diagnostics: [
+        .init(
+          message:
+            "@Decodable cannot be applied to a nested 'private' type because the generated extension at file scope cannot access it; use 'fileprivate' or higher visibility",
+          line: 3,
+          column: 3,
+          severity: .error,
+          fixIts: [.init(message: "Replace 'private' with 'fileprivate'")]
+        )
+      ],
+      applyFixIts: ["Replace 'private' with 'fileprivate'"],
+      fixedSource: """
+        final class AppUpdater {
+          @Decodable
+          fileprivate struct ReleaseManifest {
+            let version: String
+          }
+        }
+        """
+    )
+  }
+
+  @Test func nestedPrivateFinalClassWithEncodableInExtensionEmitsDiagnosticAndFixIt() throws {
+    assertMacro(
+      """
+      extension Outer {
+        @Encodable
+        private final class Payload {
+          let id: Int
+        }
+      }
+      """,
+      expandedSource: """
+        extension Outer {
+          private final class Payload {
+            let id: Int
+          }
+        }
+        """,
+      diagnostics: [
+        .init(
+          message:
+            "@Encodable cannot be applied to a nested 'private' type because the generated extension at file scope cannot access it; use 'fileprivate' or higher visibility",
+          line: 3,
+          column: 3,
+          severity: .error,
+          fixIts: [.init(message: "Replace 'private' with 'fileprivate'")]
+        )
+      ],
+      applyFixIts: ["Replace 'private' with 'fileprivate'"],
+      fixedSource: """
+        extension Outer {
+          @Encodable
+          fileprivate final class Payload {
+            let id: Int
+          }
+        }
+        """
+    )
+  }
+
+  @Test func typeNestedInsideNestedPrivateEnclosingTypeEmitsDiagnostic() throws {
+    assertMacro(
+      """
+      struct Outer {
+        private struct Middle {
+          @Codable
+          struct Inner {
+            let id: Int
+          }
+        }
+      }
+      """,
+      expandedSource: """
+        struct Outer {
+          private struct Middle {
+            struct Inner {
+              let id: Int
+            }
+          }
+        }
+        """,
+      diagnostics: [
+        .init(
+          message:
+            "@Codable cannot be applied to a type nested inside 'private' type 'Middle' because the generated extension at file scope cannot access it; use 'fileprivate' or higher visibility on 'Middle'",
+          line: 3,
+          column: 5,
+          severity: .error
+        )
+      ]
+    )
+  }
+
+  @Test func nestedFileprivateStructExpandsWithoutDiagnostic() throws {
+    assertMacro(
+      """
+      struct SceneLibrary {
+        @Codable
+        fileprivate struct Record {
+          let id: String
+        }
+      }
+      """,
+      expandedSource: """
+        struct SceneLibrary {
+          fileprivate struct Record {
+            let id: String
+
+            fileprivate func encode(to encoder: any Encoder) throws {
+              var container = encoder.container(keyedBy: CodingKeys.self)
+              try container.encode(id, forKey: .id)
+            }
+          }
+        }
+
+        extension SceneLibrary.Record: Codable {
+          enum CodingKeys: String, CodingKey {
+            case id
+          }
+
+            fileprivate init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+          }
+        }
+        """
+    )
+  }
+
+  @Test func topLevelPrivateStructInsideIfConfigExpandsWithoutDiagnostic() throws {
+    assertMacro(
+      """
+      #if DEBUG
+      @Codable
+      private struct DebugRecord {
+        let id: String
+      }
+      #endif
+      """,
+      expandedSource: """
+        #if DEBUG
+        private struct DebugRecord {
+          let id: String
+
+          fileprivate func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(id, forKey: .id)
+          }
+        }
+        #endif
+
+        extension DebugRecord: Codable {
+          enum CodingKeys: String, CodingKey {
+            case id
+          }
+
+          fileprivate init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+          }
+        }
+        """
+    )
+  }
+
+  @Test func structNestedInsideTopLevelPrivateStructExpandsWithoutDiagnostic() throws {
+    assertMacro(
+      """
+      private struct Outer {
+        @Codable
+        struct Inner {
+          let id: Int
+        }
+      }
+      """,
+      expandedSource: """
+        private struct Outer {
+          struct Inner {
+            let id: Int
+
+            internal func encode(to encoder: any Encoder) throws {
+              var container = encoder.container(keyedBy: CodingKeys.self)
+              try container.encode(id, forKey: .id)
+            }
+          }
+        }
+
+        extension Outer.Inner: Codable {
+          enum CodingKeys: String, CodingKey {
+            case id
+          }
+          internal init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(Int.self, forKey: .id)
+          }
+        }
+        """
+    )
+  }
+
+  @Test func structNestedInsidePrivateExtensionExpandsWithoutDiagnostic() throws {
+    assertMacro(
+      """
+      private extension Outer {
+        @Codable
+        struct Inner {
+          let id: Int
+        }
+      }
+      """,
+      expandedSource: """
+        private extension Outer {
+          struct Inner {
+            let id: Int
+
+            internal func encode(to encoder: any Encoder) throws {
+              var container = encoder.container(keyedBy: CodingKeys.self)
+              try container.encode(id, forKey: .id)
+            }
+          }
+        }
+
+        extension Outer.Inner: Codable {
+          enum CodingKeys: String, CodingKey {
+            case id
+          }
+          internal init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(Int.self, forKey: .id)
+          }
+        }
+        """
+    )
+  }
 }

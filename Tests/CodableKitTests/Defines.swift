@@ -24,6 +24,7 @@ let macros: [String: any Macro.Type] = [
 
 let macroSpecs: [String: MacroSpec] = [
   "Codable": MacroSpec(type: CodableMacro.self, conformances: ["Codable"]),
+  "Decodable": MacroSpec(type: CodableMacro.self, conformances: ["Decodable"]),
   "Encodable": MacroSpec(type: CodableMacro.self, conformances: ["Encodable"]),
   "CodableKey": MacroSpec(type: CodableKeyMacro.self),
   "DecodableKey": MacroSpec(type: DecodableKeyMacro.self),
